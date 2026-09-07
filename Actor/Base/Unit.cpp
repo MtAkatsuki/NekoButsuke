@@ -53,8 +53,14 @@ namespace {
 	const float DEATH_FALL_KILL_Y = -20.0f;  // この高さまで落下したら消滅処理を行う
 
 	// ノックバック（スライディング）演出パラメータ
+
 	const float SLIDE_ARC_HEIGHT = 1.0f;   // ノックバック曲線の頂点高さ（落下時の弧の高さ）
 	const float SLIDE_TUMBLE_TURNS = 0.0f;  // 転がる回転の回数（1.0 = 360度1回転）
+
+	// 反発（バンプ）演出：壁／ユニットに阻まれた時、衝突点まで飛び出して元の位置へ跳ね返る往復
+	const float BUMP_REACH = 0.6f;   // 衝突点＝本来の押し出し距離に対する到達割合
+	const float BUMP_IMPACT_T = 0.7f;   // 往復タイムライン上で衝突が起きる位置（0..1）
+	const float BUMP_ARC_HEIGHT = 0.35f; // 反発弧の頂点高さ
 }
 
 Unit::Unit(GameContext* context) : GameObject(context) {
@@ -164,14 +170,19 @@ void Unit::OnPushed(const Vector3& pushDir, Unit* attacker) {
 	m_isKnockback = true;
 }
 
-void Unit::UpdateKnockback(float dt) {
-	// 撞击で即死：滑らせず終了へ（罠スキップ）。死亡演出は派生の OnKnockbackEnd→Die に任せる
-	if (m_currentHP <= 0) { m_isKnockback = false; OnKnockbackEnd(); return; }
 
-	bool done = (m_slideEndPos.LengthSquared() > 0.001f) ? UpdateSlideAnimation(dt) : true;
+void Unit::UpdateKnockback(float dt) {
+	// 衝突で即死：滑らせず終了へ（罠スキップ）。死亡演出は派生のOnKnockbackEnd→Dieに任せる
+	if (m_currentHP <= 0) { m_isKnockback = false; m_isBump = false; OnKnockbackEnd(); return; }
+
+	bool done;
+	if (m_isBump)                                    done = UpdateBumpAnimation(dt);   // 反発（往復）
+	else if (m_slideEndPos.LengthSquared() > 0.001f) done = UpdateSlideAnimation(dt);  // 通常の滑走
+	else                                             done = true;
 	if (!done) return;
 
 	m_isKnockback = false;
+	m_isBump = false;
 	m_slideEndPos = Vector3(0, 0, 0);
 
 	// 生存時のみ落点ギミック（罠）を発火
@@ -264,21 +275,28 @@ bool Unit::UpdateAttackAnimation(float deltaSeconds, std::function<void()> onImp
 }
 
 void Unit::StartBumpAnimation(const Vector3& targetPos) {
-	m_animStartPos = m_srt.pos;
-	m_animTimer = 0.0f;
-	m_slideTimer = 0.0f;
-	m_hasAnimHit = false;
+	// targetPos = 本来の押し出し先（着地点）。壁／ユニットに阻まれた時、
+	// 衝突点まで飛び出す → 元の位置へ跳ね返る「往復」演出をセットアップする。
+	m_bumpOrigin = m_srt.pos;
 
-	Vector3 dir = targetPos - m_animStartPos;
-	if (dir.LengthSquared() > 0.001f) dir.Normalize();
-	m_animLungePos = m_animStartPos + dir * LUNGE_DISTANCE;
+	Vector3 dir = targetPos - m_bumpOrigin; dir.y = 0.0f;
+	if (dir.LengthSquared() > 0.0001f) dir.Normalize(); else dir = Vector3(0, 0, 1);
+
+	m_bumpImpact = m_bumpOrigin + dir * (PUSH_DIST * BUMP_REACH);
+	m_bumpImpact.y = m_bumpOrigin.y;
+
+	m_slideTimer = 0.0f;
+	m_hasAnimHit = false;   // 衝突FXの1回発火フラグを流用
+	m_isBump = true;
 }
+
 
 void Unit::StartSlideAnimation(const Vector3& targetPos) {
 	m_slideStartPos = m_srt.pos;
 	m_slideEndPos = targetPos;
 	m_animTimer = 0.0f;
 	m_slideTimer = 0.0f;
+	m_isBump = false;
 
 	// ノックバックの方向に応じて、回転軸と回転方向を決定する
 	float dx = m_slideEndPos.x - m_slideStartPos.x;
@@ -324,6 +342,51 @@ bool Unit::UpdateSlideAnimation(float deltaSeconds) {
 		return true;
 	}
 }
+
+bool Unit::UpdateBumpAnimation(float deltaSeconds) {
+	m_slideTimer += deltaSeconds;
+	float t = m_slideTimer / TIME_SLIDE;   // 総時間はスライドと共通
+
+	if (t >= 1.0f) {
+		// 完了：元の位置へきっちり戻す（残留回転も消す）
+		m_srt.pos = m_bumpOrigin;
+		m_srt.rot.x = 0.0f;
+		m_srt.rot.z = 0.0f;
+		UpdateWorldMatrix();
+		Renderer::SetWorldMatrix(&m_worldMatrix);
+		return true;
+	}
+
+	// 位置：0→70%で origin→impact（飛び出し・EaseOut）、70%→100%で impact→origin（跳ね返り・EaseIn）
+	Vector3 p;
+	if (t < BUMP_IMPACT_T) {
+		float u = t / BUMP_IMPACT_T;
+		float e = 1.0f - std::pow(1.0f - u, 2.0f);   // 速→減速
+		p = Vector3::Lerp(m_bumpOrigin, m_bumpImpact, e);
+	}
+	else {
+		float u = (t - BUMP_IMPACT_T) / (1.0f - BUMP_IMPACT_T);
+		float e = u * u;                              // じわ→速
+		p = Vector3::Lerp(m_bumpImpact, m_bumpOrigin, e);
+	}
+	// 全体で一つの低い放物弧（浮いて落ちる）。t=0/1で0。
+	p.y = m_bumpOrigin.y + BUMP_ARC_HEIGHT * 4.0f * t * (1.0f - t);
+	m_srt.pos = p;
+
+	// 衝突の瞬間（70%地点）に一度だけヒットエフェクト
+	if (!m_hasAnimHit && t >= BUMP_IMPACT_T) {
+		m_hasAnimHit = true;
+		if (GetEffectManager()) {
+			Vector3 fx = m_bumpImpact; fx.y += HIT_EFFECT_Y_OFFSET;
+			GetEffectManager()->Spawn3DHit(fx);
+		}
+	}
+
+	UpdateWorldMatrix();
+	Renderer::SetWorldMatrix(&m_worldMatrix);
+	return false;
+}
+
 
 void Unit::UpdateFacingRotation(float dt) {   
 	if (!m_isTurning) return;
@@ -564,9 +627,9 @@ void Unit::DrawHitRing(Unit* target) {
 }
 
 // 着地点の円：床レイヤー
-void Unit::DrawLandingRing(Unit* target) {
+void Unit::DrawLandingRing(Unit* target, const Vector3& pushDir) {
 	if (!target) return;
-	Vector3 dir = target->GetSRT().pos - m_srt.pos; dir.y = 0.0f;
+	Vector3 dir = pushDir; dir.y = 0.0f;
 	if (dir.LengthSquared() < 0.0001f) return;
 	dir.Normalize();
 	PushResult r = SimulatePush(m_context, target->GetSRT().pos, dir,
@@ -577,9 +640,9 @@ void Unit::DrawLandingRing(Unit* target) {
 }
 
 // 放物線状の矢印（最前面）＋衝突予測エフェクト
-void Unit::DrawForecastArrow(Unit* target) {
+void Unit::DrawForecastArrow(Unit* target, const Vector3& pushDir) {
 	if (!target) return;
-	Vector3 dir = target->GetSRT().pos - m_srt.pos; dir.y = 0.0f;
+	Vector3 dir = pushDir; dir.y = 0.0f;
 	if (dir.LengthSquared() < 0.0001f) return;
 	dir.Normalize();
 	PushResult r = SimulatePush(m_context, target->GetSRT().pos, dir,
@@ -653,13 +716,13 @@ void Unit::DrawArcArrow(const Vector3& from, const Vector3& to, const Color& col
 	Renderer::DisableCulling(true);
 }
 
-void Unit::DrawWarningBox(const Vector3& center, float yaw, float size, const Color& color) {
+void Unit::DrawWarningBox(const Vector3& center, float yaw, float width, float depth, const Color& color) {
 	CStaticMeshRenderer* box = MeshManager::GetRenderer<CStaticMeshRenderer>("range_panel_mesh");
 	CShader* fx = MeshManager::GetShader<CShader>("fxshader");
 	if (!box || !fx) return;
 
 	Vector3 p = center; p.y = ZFight::RangePanel;
-	Matrix4x4 w = Matrix4x4::CreateScale(size, 1.0f, size)
+	Matrix4x4 w = Matrix4x4::CreateScale(width, 1.0f, depth)
 		* Matrix4x4::CreateRotationY(yaw)
 		* Matrix4x4::CreateTranslation(p);
 	fx->SetGPU();

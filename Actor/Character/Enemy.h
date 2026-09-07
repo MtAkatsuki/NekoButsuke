@@ -107,18 +107,24 @@ private:
     // 吹き飛び中の更新（基底の死亡飛翔処理へ委譲）
     void DeathFlyingUpdate(float delta);
     virtual void OnDeathFlyComplete() override;
-    // ロック対象が命中する見込みがあるか（有効かつ攻撃範囲内） 
-    bool WillHitLockedVictim() const;
-    // 攻撃予警範囲（矩形）の中心と yaw を算出（ロック対象へ向く連続方向） 
+    // 固定した予警範囲（OBB）内に「実際に攻撃する相手」がいれば返す（いなければ nullptr）。
+    // 優先はロック対象。逃げられても、範囲内にいる他ユニット（他の敵を含む）を対象にする。
+    Unit* ResolveBoxVictim() const;
+    // 攻撃予警範囲（矩形）の中心とyawを算出（固定済みスナップショットを返す）
     void GetAttackBox(Vector3& center, float& yaw) const;
+ 
 
+    // 現在の敵位置→ロック対象位置から狙いを固定（ロック時／ノックバック直後に一度だけ呼ぶ） 
+    void CaptureAimSnapshot();
     bool DriveAlongPath(float dt);                 // ウェイポイント追従（壁沿い移動＋回避＋移動予算）
     void BuildPathTo(Unit* target);                // BFS＋string-pulling で経路構築
     bool SegmentClear(const Vector3& a, const Vector3& b) const; // 線分の壁に対するLOS判定
 
-    bool WouldHitVictim(Unit* v) const;     // v へ向いた矩形 ∩ v の被弾円
+    bool WouldHitVictim(Unit* v) const;     // v へ向いた矩形 ∩ v の被弾円（＋前方の視線が通っているか）
+    bool PathToTargetClear(Unit* target) const; // 敵→対象の直線が壁・他ユニットに遮られていないか
     void SyncGridFromWorld();               // 連続座標 → 論理グリッド m_gridX/Z（発動なし）
-
+    // 適正攻撃距離：予警範囲の中心が相手の被弾円に届く距離（近づきすぎを防ぐ停止距離） 
+    float AttackReachDistance() const;
 
     // =========================================================
     // メンバー変数
@@ -144,4 +150,9 @@ private:
     bool m_isCharging = false;
     bool m_pendingCharge = false;
     Vector3 m_shakeOffset = Vector3(0, 0, 0); // 蓄力中の震え。m_srt.pos を汚さず描画時のみ加算する
+    // --- 固定された狙い（ロック時／ノックバック直後に一度だけ更新。以後は攻撃解放まで不変） ---
+    Vector3 m_aimCenter = Vector3(0, 0, 0);  // 予警範囲（矩形）の中心
+    float   m_aimYaw = 0.0f;              // 予警範囲の向き
+    Vector3 m_aimDir = Vector3(0, 0, 1);  // ノックバック方向（予測＝実際）
+
 };

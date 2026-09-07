@@ -101,7 +101,7 @@ public:
 	void StartBumpAnimation(const Vector3& targetPos);
 	void StartSlideAnimation(const Vector3& targetPos);
 	bool UpdateSlideAnimation(float deltaSeconds);
-
+	bool UpdateBumpAnimation(float deltaSeconds);
 	void UpdateFacingRotation(float dt);
 
 	// 連続 yaw を直接指定（進行方向へ滑らかに向く。lerp は UpdateFacingRotation が担当）
@@ -122,8 +122,8 @@ public:
 	virtual void DrawUI();
 	// 攻撃者（this）→target のノックバック予測。描画レイヤーごとに分割：
 	void DrawHitRing(Unit* target);       // 敵の被弾円（床レイヤー・敵の足元＝踏まれる位置）
-	void DrawLandingRing(Unit* target);   // 着地点の円（床レイヤー）
-	void DrawForecastArrow(Unit* target); // 放物線状の矢印（最前面オーバーレイ）
+	void DrawLandingRing(Unit* target, const Vector3& pushDir);   // 着地点の円（床レイヤー）
+	void DrawForecastArrow(Unit* target, const Vector3& pushDir); // 放物線状の矢印（最前面オーバーレイ）
 
 
 	virtual void OnHpChanged() {};
@@ -181,7 +181,7 @@ protected:
 	// 対象の足元 → 落点へ弧を描く立体的な放物線矢印（押し出しプレビュー用）
 	void DrawArcArrow(const Vector3& from, const Vector3& to, const Color& color);
 	// 攻撃予警範囲（矩形）を床デカールとして描画（this に依存しない汎用描画） 
-	void DrawWarningBox(const Vector3& center, float yaw, float size, const Color& color);
+	void DrawWarningBox(const Vector3& center, float yaw, float width, float depth, const Color& color);
 	// 移動可能範囲の円（プレイヤーの行動範囲と同じ action_ring 系メッシュ）。床レイヤー 
 	void DrawMoveCircle(const Vector3& center, float radius, const Color& fillColor, const Color& lineColor);
 
@@ -217,7 +217,6 @@ protected:
 	int m_currentHP = 5;
 	int m_gridX = 0;
 	int m_gridZ = 0;
-	int m_maxMovePoints = 0;
 	float m_moveSpeed = 0.0f;
 	Direction m_facing;
 
@@ -241,6 +240,10 @@ protected:
 	float m_slideTimer = 0.0f;
 	bool  m_slideTumbleOnX = true;  // ノックバックされた時の翻転軸（X軸かZ軸か）を決定するフラグ
 	float m_slideTumbleSign = 1.0f; // ノックバック時の翻転方向を決定する符号（+1 or -1）
+	// --- 反発（バンプ）演出：壁／ユニットに阻まれた時、元の位置へ跳ね返る往復アニメ ---
+	bool    m_isBump = false;
+	Vector3 m_bumpOrigin;   // 出発点（元の位置）
+	Vector3 m_bumpImpact;   // 衝突点（弧の折り返し）
 
 	bool m_isTurning = false;
 

@@ -8,6 +8,7 @@
 #include "../../System/MeshManager.h"
 #include "../../System/CStaticMeshRenderer.h"
 #include "../../System/FxTunables.h"
+#include "../../System/Renderer.h"
 
 namespace {
     const float FX_PI = 3.14159265f;
@@ -348,4 +349,9 @@ void EffectManager::DrawStaticHitPreview(const Vector3& worldPos) {
         Vector3(HIT_PREVIEW_SCALE, HIT_PREVIEW_SCALE, 1.0f),
         Vector3(0, 0, 0),
         Vector3(screenPos.x, screenPos.y, 0));
+
+    Matrix4x4 view = cam->GetViewMatrix();
+    Matrix4x4 proj = cam->GetProjMatrix();
+    Renderer::SetViewMatrix(&view);
+    Renderer::SetProjectionMatrix(&proj);
 }

@@ -22,6 +22,7 @@
 #include "../../Actor/Base/Unit.h"
 #include "../../System/FxTunables.h"
 #include "../../System/ForecastTunables.h"
+#include "../../System/MoveTunables.h"
 #include <stdio.h>
 
 // =========================================================
@@ -274,6 +275,18 @@ void GameSceneDebugUI::DrawRenderingPanel() {
         // ついでに半径も（不要なら消してOK）
         ImGui::SliderFloat("HitRing Radius", &ForecastUI::HitRingRadius, 0.1f, 1.5f, "%.2f");
         ImGui::SliderFloat("LandingRing Radius", &ForecastUI::LandingRingRadius, 0.1f, 1.5f, "%.2f");
+        // 攻撃予警範囲（実際の判定）。Width＝幅（左右）、Depth＝奥行き（前後＝狙い方向）、Offset＝前方への配置距離
+        ImGui::SliderFloat("Player Warn Width", &ForecastUI::PlayerWarnWidth, 0.3f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Player Warn Depth", &ForecastUI::PlayerWarnDepth, 0.3f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Player Warn Offset", &ForecastUI::PlayerWarnOffset, 0.0f, 2.5f, "%.2f");
+        ImGui::SliderFloat("Enemy Warn Width", &ForecastUI::EnemyWarnWidth, 0.3f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Enemy Warn Depth", &ForecastUI::EnemyWarnDepth, 0.3f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Enemy Warn Offset", &ForecastUI::EnemyWarnOffset, 0.0f, 2.5f, "%.2f");
+        if (ImGui::CollapsingHeader("Movement")) {
+            ImGui::SliderFloat("Player Move Range", &MoveTune::PlayerMoveRange, 0.5f, 12.0f, "%.2f");
+            ImGui::SliderFloat("Enemy Move Range", &MoveTune::EnemyMoveRange, 0.5f, 12.0f, "%.2f");
+        }
+        ImGui::Checkbox("Show Enemy Attack Range", &ForecastUI::ShowAttackRange);
     }
 
     if (ImGui::CollapsingHeader("PostFX")) {

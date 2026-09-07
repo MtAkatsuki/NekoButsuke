@@ -14,14 +14,14 @@ void PlayerActionView::Init(GameContext* context) {
     m_warnBoxRenderer = MeshManager::GetRenderer<CStaticMeshRenderer>("range_panel_mesh");
 }
 
-void PlayerActionView::DrawAimWarningBox(const Vector3& center, float yaw, float size, const Color& color) {
+void PlayerActionView::DrawAimWarningBox(const Vector3& center, float yaw, float width, float depth, const Color& color) {
     if (!m_warnBoxRenderer) return;
     if (!m_fxShader) m_fxShader = MeshManager::GetShader<CShader>("fxshader");
     if (!m_fxShader) return;
 
     Vector3 p = center;
     p.y = ZFight::RangePanel;
-    Matrix4x4 world = Matrix4x4::CreateScale(size, 1.0f, size)
+    Matrix4x4 world = Matrix4x4::CreateScale(width, 1.0f, depth)
         * Matrix4x4::CreateRotationY(yaw)   // 敵方向へ向ける
         * Matrix4x4::CreateTranslation(p);
 

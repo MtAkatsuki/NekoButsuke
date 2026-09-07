@@ -17,12 +17,12 @@
 #include "../../System/Utility/WorldToScreen.h"
 #include "../../Core/Application.h"
 #include "../../System/ForecastTunables.h"
+#include "../../System/MoveTunables.h"
 #include	<cmath>
 
 namespace {
 	// バランス・演出用の定数
 	const int INITIAL_HP = 4;
-	const int INITIAL_MOVE_POINTS = 4;
 	const float MOVE_SPEED = 5.0f;        // タイル間移動速度
 
 	const float DEATH_FLY_DELAY = 0.2f;   // カメラの構図を整えた後、吹き飛ぶ前の間（攻撃アニメーションの代わりとなる観察時間）
@@ -40,9 +40,7 @@ namespace {
 	// 攻撃方向選択時のカメラ注視オフセット（グリッド単位）
 	const float ATTACK_CAM_ENTER_OFFSET = 1.5f;  // 選択開始時の前進オフセット
 	const float ATTACK_CAM_AIM_OFFSET = 2.5f;    // 方向変更時の前進オフセット
-	// 攻撃予警区（玩家モデル外・正前方1ますの方形）
-	const float AIM_WARN_SIZE = 1.0f;
-	const float AIM_WARN_OFFSET = 1.0f;                          // 0.7→1.0：モデル外の正前方1格へ
+	// 攻撃予警区
 	const Color AIM_WARN_COLOR = Color(1.0f, 0.2f, 0.2f, 0.25f);// 黄→薄い赤（攻撃予警）
 
 	// 攻撃ロックHUD（2Dスクリーン）
@@ -88,7 +86,6 @@ void Player::Init() {
 	SetFacing(Direction::South);
 	m_srt.rot.y = m_targetRot.y;
 
-	m_maxMovePoints = INITIAL_MOVE_POINTS;
 	m_maxHP = INITIAL_HP;
 	m_currentHP = m_maxHP;
 
@@ -201,7 +198,7 @@ void Player::StartTurn() {
 	m_isZoomedIn = false;
 
 	m_moveOrigin = m_srt.pos;
-	m_moveBudget = m_actionRadius;
+	m_moveBudget = MoveTune::PlayerMoveRange;
 
 	m_state = PlayerState::WAITING;
 	m_isWaitingTurnStart = true;
@@ -283,12 +280,12 @@ void Player::OnDrawFloorUI(float /*deltaSeconds*/) {
 		// プレイヤーの攻撃予警範囲（矩形）
 		Vector3 center; float yaw;
 		GetAimBox(center, yaw);
-		m_actionView->DrawAimWarningBox(center, yaw, AIM_WARN_SIZE, AIM_WARN_COLOR);
+		m_actionView->DrawAimWarningBox(center, yaw, ForecastUI::PlayerWarnWidth, ForecastUI::PlayerWarnDepth, AIM_WARN_COLOR);
 
 		// 敵の被弾円（照準中は常に）＋着地点の円（命中時）：床デカール＝敵／罠が上に乗る
 		if (m_aimTarget) {
 			DrawHitRing(m_aimTarget);
-			if (m_canAimHit) DrawLandingRing(m_aimTarget);
+			if (m_canAimHit) DrawLandingRing(m_aimTarget, m_aimTarget->GetSRT().pos - m_srt.pos);
 		}
 	}
 }
@@ -299,7 +296,7 @@ void Player::OnDrawTransparent(float /*deltaSeconds*/) {
 void Player::OnDrawOverlay(float /*deltaSeconds*/) {
 	// 放物線状の矢印のみ最前面に表示（敵／罠に遮られない）。円は床レイヤー側で描画済み
 	if (m_state == PlayerState::AIM && m_canAimHit && m_aimTarget) {
-		DrawForecastArrow(m_aimTarget);
+		DrawForecastArrow(m_aimTarget, m_aimTarget->GetSRT().pos - m_srt.pos);
 	}
 }
 
@@ -524,7 +521,7 @@ void Player::HandleAim(float dt) {
 void Player::GetAimBox(Vector3& center, float& yaw) const {
 	yaw = m_srt.rot.y;                              // AIM 中は敵を向いている
 	Vector3 fwd(sinf(yaw), 0.0f, cosf(yaw));        // yaw の前方（SetFacing と同じ規約）
-	center = m_srt.pos + fwd * AIM_WARN_OFFSET;
+	center = m_srt.pos + fwd * ForecastUI::PlayerWarnOffset;
 }
 
 bool Player::IsAimHit() const {
@@ -536,7 +533,7 @@ bool Player::IsAimHit() const {
 
 	// 予警区を OBB（yaw 回転・1x1・y は判定を平面化するため厚め）で表現
 	BoundingBoxOBB obb = SetOBB(Vector3(0.0f, yaw, 0.0f), center,
-		AIM_WARN_SIZE, 2.0f, AIM_WARN_SIZE);
+		ForecastUI::PlayerWarnWidth, 2.0f, ForecastUI::PlayerWarnDepth);
 	// 敵の受击円
 	BoundingSphere sph;
 	sph.center = m_aimTarget->GetSRT().pos;

@@ -120,6 +120,7 @@
     <ClInclude Include="System\ForecastTunables.h" />
     <ClInclude Include="System\FxTunables.h" />
     <ClInclude Include="System\IniConfig.h" />
+    <ClInclude Include="System\MoveTunables.h" />
     <ClInclude Include="System\Utility\CSVParser.h" />
     <ClInclude Include="System\Utility\IniParser.h" />
     <ClInclude Include="Types\DialogueType.h" />

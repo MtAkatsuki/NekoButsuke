@@ -89,7 +89,7 @@ private:
     void HandleFreeMove(float dt);
     // 移動を 1 フレーム進める（壁衝突＋行動円クランプ＋連続 yaw）。動いたら true
     bool DriveContinuous(const Vector3& worldDir, float dt);
-
+    void SyncGridFromWorld();   // 連続移動中、論理格 m_gridX/Z を現在位置から更新（発火しない）
     // --- ユーティリティ (Utilities) ---
     // 勝利ジャンプ演出を更新する
     void UpdateCelebration(float dt);
@@ -115,10 +115,6 @@ private:
     bool m_menuHold = false;
     // 現在フレームの操作コマンドを保持
     PlayerCommand m_currentCmd;
-
-    // --- 移動 ---
-    float   m_actionRadius = 4.0f;   // 行動可能円の半径（＝移動力パラメータ）
-    void SyncGridFromWorld();   // 連続移動中、論理格 m_gridX/Z を現在位置から更新（発火しない）
 
     // --- 戦闘・攻撃 ---
     int m_playerDamage = 1;

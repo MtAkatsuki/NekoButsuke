@@ -20,7 +20,7 @@ public:
     void Init(GameContext* context);
 
     // 攻撃モードの矩形警告エリア（AIM で使用）
-    void DrawAimWarningBox(const Vector3& center, float yaw, float size, const Color& color);
+    void DrawAimWarningBox(const Vector3& center, float yaw, float width, float depth, const Color& color);
 
 private:
     GameContext* m_context = nullptr;   // 非所有

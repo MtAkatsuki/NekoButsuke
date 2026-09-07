@@ -63,7 +63,6 @@ void Ally::Init()
     //初期ステータスを設置
     m_maxHP = INITIAL_HP;
     m_currentHP = m_maxHP;
-    m_maxMovePoints = 0;// 味方は自立移動しない
     m_srt.scale = Vector3(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE);
     SetFacing(Direction::South);
     UpdateWorldMatrix();

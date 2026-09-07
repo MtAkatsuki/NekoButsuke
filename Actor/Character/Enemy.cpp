@@ -14,12 +14,11 @@
 #include "../../System/FxTunables.h"
 #include "../../System/collision.h"
 #include "../../System/ForecastTunables.h"
-
+#include "../../System/MoveTunables.h"
 
 namespace {
 	// 演出・バランス用定数
 	const int INITIAL_HP = 5;
-	const int INITIAL_MOVE_POINTS = 4;
 	const float MOVE_SPEED = 5.0f;
 	const float CHARGE_SHAKE_AMP = 0.01f;      // 蓄力時の震え幅
 	const float ATTACK_DELAY = 0.1f;           // 攻撃開始前のディレイ
@@ -31,10 +30,6 @@ namespace {
 	const float MISS_NUM_Y_OFFSET = 1.0f;      // 空振り（miss）数字の表示高さ
 
 	// --- 床ヒントUIの表示色 ---
-	const Color DANGER_TILE_COLOR = Color(0.9f, 0.0f, 0.0f, 0.5f);  // ロックオン中のタイル：半透明の赤
-
-	const float ENEMY_WARN_SIZE = 1.0f;   // 攻撃予警範囲（矩形）の一辺（プレイヤーの AIM_WARN_SIZE と対称）
-	const float ENEMY_WARN_OFFSET = 1.0f;   // 自分の正面方向への配置距離
 	const Color ENEMY_WARN_COLOR = Color(1.0f, 0.2f, 0.2f, 0.25f); // 薄い赤（危険範囲）
 
 	const float WAYPOINT_ARRIVE = 0.3f; // 中継点への到達しきい値
@@ -63,7 +58,6 @@ void Enemy::Init() {
 	m_srt.rot = Vector3(0, 0, 0);
 	m_moveSpeed = MOVE_SPEED;
 
-	m_maxMovePoints = INITIAL_MOVE_POINTS;
 	m_maxHP = INITIAL_HP;
 	m_currentHP = m_maxHP;
 	m_state = EnemyState::IDLE;
@@ -129,12 +123,12 @@ void Enemy::Update(float deltaSeconds) {
 
 	if (m_actionUI) m_actionUI->Update(deltaSeconds);
 
-	// 敵のダメージ予測を計算し、ロック対象へ設定
-	if (m_isCharging && WillHitLockedVictim()
-		&& !m_isDead && m_state != EnemyState::DEAD_FLYING) {
-		Vector3 pushDir = m_lockedVictim->GetSRT().pos - m_srt.pos; pushDir.y = 0.0f;
-		int finalDmg = m_lockedVictim->CalculateExpectedDamage(m_enemyDamage, true, pushDir);
-		m_lockedVictim->SetPreviewDamage(finalDmg);
+	// 予警範囲内で実際に攻撃する対象にダメージ予測を表示する（他の敵に命中する場合も含む）
+	if (m_isCharging && !m_isDead && m_state != EnemyState::DEAD_FLYING) {
+		if (Unit* v = ResolveBoxVictim()) {
+			int finalDmg = v->CalculateExpectedDamage(m_enemyDamage, true, m_aimDir);
+			v->SetPreviewDamage(finalDmg);
+		}
 	}
 
 	switch (m_state) {
@@ -147,20 +141,18 @@ void Enemy::Update(float deltaSeconds) {
 		m_attackTimer += deltaSeconds;
 		if (m_attackTimer > ATTACK_DELAY) {
 			auto impactCallback = [this]() {
-				if (WillHitLockedVictim()) {
-					Unit* victim = m_lockedVictim;
-					Vector3 pushDir = victim->GetSRT().pos - m_srt.pos; pushDir.y = 0.0f;
-					victim->OnPushed(pushDir, this);      // 連続方向（予測と一致）
-					victim->TakeDamage(m_enemyDamage, this);
+			if (Unit* victim = ResolveBoxVictim()) {   // 範囲内の相手（他の敵も対象）
+				victim->OnPushed(m_aimDir, this);       // 固定した狙い方向（予測＝実際）
+				victim->TakeDamage(m_enemyDamage, this);
+			}
+			else { // 空振り：予警範囲の中心に 0 を出す
+				if (m_context->GetDamageManager()) {
+					Vector3 missPos = m_aimCenter;
+					missPos.y += MISS_NUM_Y_OFFSET;
+					m_context->GetDamageManager()->SpawnDamage(missPos, 0);
 				}
-				else { // miss
-					if (m_context->GetDamageManager()) {
-						Vector3 missPos = m_lockedVictim ? m_lockedVictim->GetSRT().pos : m_srt.pos;
-						missPos.y += MISS_NUM_Y_OFFSET;
-						m_context->GetDamageManager()->SpawnDamage(missPos, 0);
-					}
-				}
-				};
+			}
+			};
 
 			if (UpdateAttackAnimation(deltaSeconds, impactCallback)) {
 				//アタックアニメ実行、完了の検査
@@ -244,7 +236,7 @@ void Enemy::EnemyStartAction() {
 	else {
 		m_pendingCharge = false;
 		m_moveOrigin = m_srt.pos;// 移動予算円の中心
-		m_moveBudget = (float)m_maxMovePoints * 1.0f;
+		m_moveBudget = MoveTune::EnemyMoveRange;
 		ExecuteAI();
 	}
 
@@ -260,6 +252,9 @@ void Enemy::OnKnockbackBegin() {
 void Enemy::OnKnockbackEnd() {
 	if (m_currentHP <= 0) { Die(); return; }   // 滑り終わってから死亡演出へ
 	m_state = EnemyState::IDLE;
+	// ノックバックで移動した場合、ここで一度だけ狙いを取り直す 
+	// （新しい位置→対象の現在位置。以後は次の攻撃解放まで再び固定）
+	if (m_isCharging) m_aimCenter = m_srt.pos + m_aimDir * ForecastUI::EnemyWarnOffset;
 }
 
 void Enemy::TakeDamage(int damage, Unit* attacker) {
@@ -313,33 +308,175 @@ void Enemy::ExecuteAI() {
 }
 
 bool Enemy::WouldHitVictim(Unit* v) const {
+	// ロック判定用（リアルタイム）。前方に遮蔽物（壁・他ユニット）がある場合は狙わない。
 	if (!CanTarget(v)) return false;
+	if (!PathToTargetClear(v)) return false;
+
 	using namespace GM31::GE::Collision;
-	Vector3 dir = v->GetSRT().pos - m_srt.pos; dir.y = 0.0f;
-	if (dir.LengthSquared() < 1e-6f) dir = Vector3(sinf(m_srt.rot.y), 0.0f, cosf(m_srt.rot.y));
+
+	Vector3 dir = v->GetSRT().pos - m_srt.pos;
+	dir.y = 0.0f;
+
+	if (dir.LengthSquared() < 1e-6f) {
+		dir = Vector3(sinf(m_srt.rot.y), 0.0f, cosf(m_srt.rot.y));
+	}
+
 	dir.Normalize();
+
 	float yaw = atan2f(dir.x, dir.z);
-	Vector3 center = m_srt.pos + dir * ENEMY_WARN_OFFSET;
-	BoundingBoxOBB obb = SetOBB(Vector3(0.0f, yaw, 0.0f), center,
-		ENEMY_WARN_SIZE, 2.0f, ENEMY_WARN_SIZE);
-	BoundingSphere sph; sph.center = v->GetSRT().pos; sph.radius = ForecastUI::HitRingRadius;
+	Vector3 center = m_srt.pos + dir * ForecastUI::EnemyWarnOffset;
+
+	BoundingBoxOBB obb = SetOBB(
+		Vector3(0.0f, yaw, 0.0f),
+		center,
+		ForecastUI::EnemyWarnWidth, 2.0f, ForecastUI::EnemyWarnDepth);
+
+	// Y軸は無視（地面上の戦闘のため、相手のジャンプによって判定がちらつかないよう平面上で判定する）
+	BoundingSphere sph;
+	sph.center = v->GetSRT().pos;
+	sph.center.y = center.y;
+	sph.radius = ForecastUI::HitRingRadius;
+
 	return CollisionSphereOBB(sph, obb);
 }
-bool Enemy::WillHitLockedVictim() const { return WouldHitVictim(m_lockedVictim); }
 
+Unit* Enemy::ResolveBoxVictim() const {
+	// 固定した予警範囲（OBB）内に「現在」入っている相手を1体返す。
+	// 優先順位：ロック対象。逃げられても範囲内の他ユニット（他の敵を含む）を対象にする。
+	// → ノックバックで別の敵を予警範囲へ押し込み、同士討ちさせる遊びを成立させる。
+	using namespace GM31::GE::Collision;
+
+	BoundingBoxOBB obb = SetOBB(
+		Vector3(0.0f, m_aimYaw, 0.0f),
+		m_aimCenter,
+		ForecastUI::EnemyWarnWidth, 2.0f, ForecastUI::EnemyWarnDepth);
+
+	// Y軸を無視した平面上での矩形∩円判定
+	// （ジャンプなどによる判定のちらつきを防ぐ）
+	auto inBox = [&](Unit* u) -> bool {
+		if (!CanTarget(u)) return false;
+
+		BoundingSphere sph;
+		sph.center = u->GetSRT().pos;
+		sph.center.y = m_aimCenter.y;
+		sph.radius = ForecastUI::HitRingRadius;
+
+		return CollisionSphereOBB(sph, obb);
+		};
+
+	// ロック対象が範囲内にいる場合は最優先
+	if (inBox(m_lockedVictim)) return m_lockedVictim;
+
+	// それ以外：範囲内で予警範囲の中心に最も近いユニットを選ぶ
+	// （他の敵も候補）
+	Unit* best = nullptr;
+	float bestD = 1e30f;
+
+	auto consider = [&](Unit* u) {
+		if (!u || u == this || !inBox(u)) return;
+
+		float d = (u->GetSRT().pos - m_aimCenter).LengthSquared();
+		if (d < bestD) {
+			bestD = d;
+			best = u;
+		}
+		};
+
+	if (m_context) {
+		consider((Unit*)m_context->GetPlayer());
+		consider((Unit*)m_context->GetAlly());
+
+		if (m_context->GetEnemyManager()) {
+			for (Enemy* e : m_context->GetEnemyManager()->GetAllEnemies()) {
+				consider((Unit*)e);
+			}
+		}
+	}
+
+	return best;
+}
+
+bool Enemy::PathToTargetClear(Unit* target) const {
+	// 敵→対象の直線上に壁または他ユニットが存在しないかを確認する。
+	// 対象自身は除外し、「前方が空いている場合のみ狙う」ための視線判定として使用する。
+	if (!target) return false;
+
+	Vector3 a = m_srt.pos;
+	a.y = 0.0f;
+
+	Vector3 b = target->GetSRT().pos;
+	b.y = 0.0f;
+
+	Vector3 d = b - a;
+	float len = d.Length();
+
+	if (len < 1e-4f) return true;
+
+	Vector3 dir = d / len;
+
+	// 壁による遮蔽判定（既存のLOSサンプリングを使用）
+	if (!SegmentClear(a, b)) return false;
+
+	// 他ユニットが線分上に存在する場合は遮蔽物とみなす
+	auto blocks = [&](Unit* u) -> bool {
+		if (!u || u == this || u == target || u->GetHP() <= 0) return false;
+
+		Vector3 pc = u->GetSRT().pos;
+		pc.y = 0.0f;
+
+		float t = (pc - a).Dot(dir);
+
+		// 線分の外側にある場合は無視
+		if (t <= 0.0f || t >= len) return false;
+
+		Vector3 closest = a + dir * t;
+
+		return (pc - closest).Length() <
+			(u->GetBodyRadius() + m_bodyRadius);
+		};
+
+	if (m_context) {
+		if (blocks((Unit*)m_context->GetPlayer())) return false;
+		if (blocks((Unit*)m_context->GetAlly())) return false;
+
+		if (m_context->GetEnemyManager()) {
+			for (Enemy* e : m_context->GetEnemyManager()->GetAllEnemies()) {
+				if (blocks((Unit*)e)) return false;
+			}
+		}
+	}
+
+	return true;
+}
+
+float Enemy::AttackReachDistance() const {
+	// 予警範囲の中心（敵から EnemyWarnOffset 前方）が相手の被弾円（HitRingRadius）に
+	// 触れる距離。ここまで来れば「適正な攻撃距離」とみなす。
+	// ※WarnDepth は、この距離で相手が枠にどれだけ深く入るか＝命中の余裕を決める。
+	return ForecastUI::EnemyWarnOffset + ForecastUI::HitRingRadius;
+}
 
 void Enemy::EnemyEndAction() {
 	m_state = EnemyState::IDLE;
 }
 
 void Enemy::GetAttackBox(Vector3& center, float& yaw) const {
+	// 固定済みの狙いを返す（毎フレーム対象へ追従させない）
+	center = m_aimCenter;
+	yaw = m_aimYaw;
+}
+
+void Enemy::CaptureAimSnapshot() {
+	// この瞬間の「敵位置→対象位置」から、予警範囲とノックバック方向を固定する。
 	Vector3 dir = m_lockedVictim ? (m_lockedVictim->GetSRT().pos - m_srt.pos) : Vector3(0, 0, 0);
 	dir.y = 0.0f;
 	if (dir.LengthSquared() < 1e-6f) dir = Vector3(sinf(m_srt.rot.y), 0.0f, cosf(m_srt.rot.y));
 	dir.Normalize();
-	yaw = atan2f(dir.x, dir.z);                     // fwd=(sin yaw,0,cos yaw)
-	center = m_srt.pos + dir * ENEMY_WARN_OFFSET;
+	m_aimDir = dir;
+	m_aimYaw = atan2f(dir.x, dir.z);              // fwd=(sin yaw,0,cos yaw)
+	m_aimCenter = m_srt.pos + dir * ForecastUI::EnemyWarnOffset;
 }
+
 
 void Enemy::SyncGridFromWorld() {
 	int gx, gz;
@@ -362,9 +499,9 @@ void Enemy::StartCharge(Unit * target) {
 	if (target) {
 		m_lockedVictim = target;
 		m_isTurning = false;   // 残っていたフリップを中断し、SetFacing を確実に反映
-		SetFacingFromVector(target->GetSRT().pos - m_srt.pos);   // 連続座標で向きを合わせる
 	}
-
+	CaptureAimSnapshot(); // ロックした瞬間に狙いを固定（以後は攻撃解放まで不変）
+	SetFacingYaw(m_aimYaw); // モデルも同じ連続角度に合わせる（4方向スナップによる歪みを解消し、box＝正面を一致させる）
 	if (m_isTurning) {
 		// 反転アニメーション中の場合は、突進前の「震え演出」を保留にする
 		m_pendingCharge = true;
@@ -420,36 +557,46 @@ void Enemy::DrawUI() {
 void Enemy::OnDrawFloorUI(float /*deltaSeconds*/) {
 	if (m_currentHP <= 0) return;
 
-	// 蓄力中：攻撃予警範囲（矩形・危険範囲）＋被弾円＋着地点の円を床レイヤーに描画
-	if (m_isCharging && CanTarget(m_lockedVictim)) {
+	// 蓄力中：予警範囲＋被弾円＋着地点の円を床レイヤーに描画。
+	// ただし自身がノックバック中（KNOCKBACK／滑走）は狙いが未確定のため描画しない
+	// （着地後にCaptureAimSnapshotで取り直してから再表示）。
+	if (m_isCharging && m_state != EnemyState::KNOCKBACK) {
 		Vector3 c; float yaw; GetAttackBox(c, yaw);
-		DrawWarningBox(c, yaw, ENEMY_WARN_SIZE, ENEMY_WARN_COLOR);   // 危険範囲（常に表示）
-		DrawHitRing(m_lockedVictim);                                  // 被弾円（常に表示）
-		if (WillHitLockedVictim()) DrawLandingRing(m_lockedVictim);   // 命中見込み時のみ
+		DrawWarningBox(c, yaw, ForecastUI::EnemyWarnWidth, ForecastUI::EnemyWarnDepth, ENEMY_WARN_COLOR);  // 危険範囲（固定・常時）
+		if (Unit* v = ResolveBoxVictim()) {                          // 実際に攻撃する対象のみ表示
+			DrawHitRing(v);
+			DrawLandingRing(v, m_aimDir);
+		}
 	}
 
-	// 移動中：移動可能円（予算）を表示（敵は赤系）
+	// 移動中：移動可能範囲の円（移動予算）を表示（敵は赤系）
 	if (m_state == EnemyState::MOVING) DrawMoveRangeCircle();
+	// デバッグ：適正攻撃距離リング（この半径まで近づくと停止して攻撃に入る）
+	if (ForecastUI::ShowAttackRange)
+		DrawMoveCircle(m_srt.pos, AttackReachDistance(),
+			Color(1.0f, 0.85f, 0.2f, 0.10f), Color(1.0f, 0.85f, 0.2f, 0.9f));
 }
 
 void Enemy::OnDrawOverlay(float /*deltaSeconds*/) {
 	if (m_currentHP <= 0) return;
 
-	// 蓄力中：ロック対象への放物線状の予測矢印を最前面に描画（敵／罠に遮られない）
-	if (m_isCharging && WillHitLockedVictim()) {
-		DrawForecastArrow(m_lockedVictim);
+	// 蓄力中：固定した狙い方向で放物線状の予測矢印を最前面に描画（ノックバック中は非表示）
+	if (m_isCharging && m_state != EnemyState::KNOCKBACK) {
+		if (Unit* v = ResolveBoxVictim())
+			DrawForecastArrow(v, m_aimDir);
 	}
 }
 
 void Enemy::ReleaseChargeAttack() {
 	m_state = EnemyState::ATTACKING;
-	Vector3 targetGridPos = m_lockedVictim ? m_lockedVictim->GetSRT().pos : m_srt.pos;
-	StartAttackAnimation(targetGridPos);
+	// 固定した狙い（予警範囲の中心）へ踏み込む。対象が逃げても、そこへ向かって空振りする。
+	Vector3 lungeTarget = m_aimCenter;
+	StartAttackAnimation(lungeTarget);
 	m_attackTimer = 0.0f;
 	m_isCharging = false;
 
 	if (m_context && m_context->GetCamera())
-		m_context->GetCamera()->PlayAttackZoom((m_srt.pos + targetGridPos) * 0.5f);
+		m_context->GetCamera()->PlayAttackZoom((m_srt.pos + lungeTarget) * 0.5f);
 }
 
 void Enemy::PlayActionOrderBounce(int times) { if (m_actionUI) m_actionUI->PlayBounce(times); }
@@ -467,6 +614,13 @@ bool Enemy::TryActOnTarget(Unit* target) {
 bool Enemy::DriveAlongPath(float dt) {
 	if (!m_moveTarget) return true;
 
+		// 適正攻撃距離まで到達し、かつ実際に命中可能（前方の視線＋予警範囲）なら、その場を攻撃地点として停止。
+	{
+		Vector3 toV = m_moveTarget->GetSRT().pos - m_srt.pos; toV.y = 0.0f;
+		if (toV.Length() <= AttackReachDistance() && WouldHitVictim(m_moveTarget))
+			return true;
+	}
+	
 	// 目標点：残りウェイポイントがあればそれ、無ければ victim 本体
 	bool towardVictim = (m_waypointIndex >= m_pathWaypoints.size());
 	Vector3 goal = towardVictim ? m_moveTarget->GetSRT().pos : m_pathWaypoints[m_waypointIndex];
