@@ -113,6 +113,10 @@ void Player::Update(float deltaSeconds) {
 		}
 		m_isWaitingTurnStart = false;
 		m_state = PlayerState::FREE_MOVE;   // メニューを廃し、直接ドライブ状態へ
+		// FreeMove進入時：WASD移動ガイドを頭上で一度だけ再生（Enter／Escは常駐ヒント側が担当）
+		if (m_context && m_context->GetUIManager()) {
+			m_context->GetUIManager()->ShowGuideUI(m_srt.pos);
+		}
 	}
 
 	// UIアニメーション終了後、最初のUpdateにてカメラのズームイン（接近）を開始

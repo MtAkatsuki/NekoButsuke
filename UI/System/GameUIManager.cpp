@@ -6,70 +6,52 @@
 #include "../../System/Utility/WorldToScreen.h"
 #include "../../Core/Application.h"
 #include "../../UI/Component/DialogueUI.h"
+#include "../../System/ControlHintTunables.h"
 #include <cmath>
 
 namespace {
-    // --- メニュー設定 ---
-    const float MENU_OFFSET_X = 140.0f;      // プレイヤー頭上基準のメニュー左オフセット
-    const float MENU_OFFSET_Y = 60.0f;       // プレイヤー頭上基準のメニュー上オフセット
-    const float MENU_ITEM_SPACING_Y = 45.0f; // メニュー項目間の縦間隔
-    const float MENU_ANIM_DURATION = 0.2f;
-    const float MENU_SELECT_POP_SCALE = 0.5f;   // 選択アニメーションの拡大量（sinカーブ振幅）
-    const float MENU_ANCHOR_Y_OFFSET = 0.1f;    // メニュー基準点のワールドY補正
-
     // --- プレイヤー頭上矢印 ---
     const float ACTIVE_ARROW_Y_OFFSET = 1.5f;   // 矢印のワールド空間での頭上高さ
     const float ARROW_HOVER_SPEED = 3.0f;       // 矢印の上下ホバー速度
     const float ARROW_HOVER_AMP = 10.0f;        // 矢印の上下ホバー振幅（px）
 
     // --- 画面外カリング ---
-    const float SCREEN_CULL_MARGIN = 50.0f;     // この余白を超えて画面外なら描画しない
+    const float SCREEN_CULL_MARGIN = 50.0f;
 
     // --- UIスプライトのテクスチャ実寸（px） ---
-    const float MENU_TEX_W = 168.0f;
-    const float MENU_TEX_H = 42.0f;
-    const float ESC_HINT_TEX_W = 197.0f;
-    const float ESC_HINT_TEX_H = 43.5f;
-    const float ENTER_HINT_TEX_W = 197.0f;
-    const float ENTER_HINT_TEX_H = 42.5f;
     const float GUIDE_ARROW_TEX_W = 87.5f;
     const float GUIDE_ARROW_TEX_H = 59.0f;
     const float ACTIVE_ARROW_TEX_W = 38.6f;
     const float ACTIVE_ARROW_TEX_H = 70.6f;
 
+    // --- 右下キー操作ヒントの基準テクスチャ寸法（4枚統一・px） ---
+    const float HINT_BASE_W = 221.0f;
+    const float HINT_BASE_H = 50.0f;
+
     // --- カメラ回転ヒントUI ---
-    const float CAM_HINT_SCALE = 0.5f;          // 表示スケール
-    const float CAM_HINT_POS_X = 87.0f;         // 画面左下の配置X
-    const float CAM_HINT_TEX_W = 306.0f;        // テクスチャ実寸幅（px）
-    const float CAM_HINT_TEX_H = 270.0f;        // テクスチャ実寸高さ（px）
-    const float CAM_HINT_Y_ADJUST = 50.0f;      // 配置Yの微調整（下方向へずらす量）
+    const float CAM_HINT_SCALE = 0.5f;
+    const float CAM_HINT_POS_X = 87.0f;
+    const float CAM_HINT_TEX_W = 306.0f;
+    const float CAM_HINT_TEX_H = 270.0f;
+    const float CAM_HINT_Y_ADJUST = 50.0f;
 
     // --- ガイドUIアニメーション設定 ---
-    const float GUIDE_SHAKE_SPEED = 20.0f;   // 矢印が揺れる速度
-    const float GUIDE_SHAKE_AMP = 5.0f;      // 矢印が揺れる振幅(ピクセル)
-
-    const float GUIDE_TARGET_Y_OFFSET = 0.5f;// ガイド矢印の基準点を頭上へ持ち上げる量
-    const float GUIDE_TIME_POP_IN = 0.2f;    // 出現にかかる時間
-    const float GUIDE_TIME_FADE_START = 0.8f;// 消滅を開始するまでの時間
-    const float GUIDE_TIME_END = 1.0f;       // 完全に消滅する時間
-
-    // 右下UIの配置オフセット
-    const float ESC_UI_OFFSET_X = -148.0f;
-    const float ESC_UI_OFFSET_Y = -52.0f;
-    const float ENTER_UI_OFFSET_X = -148.0f;
-    const float ENTER_UI_OFFSET_Y = -104.0f;
+    const float GUIDE_SHAKE_SPEED = 20.0f;
+    const float GUIDE_SHAKE_AMP = 5.0f;
+    const float GUIDE_TARGET_Y_OFFSET = 0.5f;
+    const float GUIDE_TIME_POP_IN = 0.2f;
+    const float GUIDE_TIME_FADE_START = 0.8f;
+    const float GUIDE_TIME_END = 1.0f;
 }
 
 void GameUIManager::Init(GameContext* context) {
     m_context = context;
 
-    // 1. メインメニューのロード
-    LoadSprite(m_mainMenuOptions, "Assets/texture/ui/ui_text_move.png", MENU_TEX_W, MENU_TEX_H);
-    LoadSprite(m_mainMenuOptions, "Assets/texture/ui/ui_text_attack.png", MENU_TEX_W, MENU_TEX_H);
-    LoadSprite(m_mainMenuOptions, "Assets/texture/ui/ui_text_end.png", MENU_TEX_W, MENU_TEX_H);
-
-    m_escHintSprite = std::make_unique<CSprite>(ESC_HINT_TEX_W, ESC_HINT_TEX_H, "Assets/texture/ui/ui_text_cancel.png");
-    m_enterHintSprite = std::make_unique<CSprite>(ENTER_HINT_TEX_W, ENTER_HINT_TEX_H, "Assets/texture/ui/ui_text_enter.png");
+    // 1. 右下キー操作ヒント（4枚とも同寸で描画）
+    m_escHintSprite = std::make_unique<CSprite>(HINT_BASE_W, HINT_BASE_H, "Assets/texture/ui/ui_text_cancel.png"); // AIM：取消
+    m_enterHintSprite = std::make_unique<CSprite>(HINT_BASE_W, HINT_BASE_H, "Assets/texture/ui/ui_text_enter.png");  // AIM：確認
+    m_attackHintSprite = std::make_unique<CSprite>(HINT_BASE_W, HINT_BASE_H, "Assets/texture/ui/ui_text_attack.png"); // FreeMove：攻撃
+    m_endHintSprite = std::make_unique<CSprite>(HINT_BASE_W, HINT_BASE_H, "Assets/texture/ui/ui_text_end.png");    // FreeMove：終了
 
     // 2. WASD 矢印のロード
     std::string arrowFiles[4] = {
@@ -80,14 +62,14 @@ void GameUIManager::Init(GameContext* context) {
     };
 
     m_arrows.clear();
-    float offsetDist = 90.0f; // 厳密なオリジナルパラメータ
+    float offsetDist = 90.0f; // baseOffset は方向定義用（実距離は ControlHintUI で再スケール）
 
     for (int i = 0; i < 4; ++i) {
         TutorialArrow arrow;
-        arrow.sprite = std::make_unique<CSprite>(GUIDE_ARROW_TEX_W, GUIDE_ARROW_TEX_H, arrowFiles[i]); // オリジナルサイズ
+        arrow.sprite = std::make_unique<CSprite>(GUIDE_ARROW_TEX_W, GUIDE_ARROW_TEX_H, arrowFiles[i]);
         arrow.currentShake = Vector3(0, 0, 0);
+        arrow.shakeTimer = 0.0f;
 
-        // オリジナルのオフセット設定
         if (i == 0)      arrow.baseOffset = Vector3(0, -offsetDist, 0); // W (上)
         else if (i == 1) arrow.baseOffset = Vector3(0, offsetDist, 0);  // S (下)
         else if (i == 2) arrow.baseOffset = Vector3(-offsetDist, 0, 0); // A (左)
@@ -98,45 +80,23 @@ void GameUIManager::Init(GameContext* context) {
 
     m_isGuideActive = false;
 
-    // 3. プレイヤー頭上の指示矢印
+    // 3. プレイヤー頭上／味方頭上の指示矢印
     m_activeArrow = std::make_unique<CSprite>(ACTIVE_ARROW_TEX_W, ACTIVE_ARROW_TEX_H, "Assets/texture/ui/ui_arrow_down.png");
-
-    // 味方頭上の保護対象マーカー
     m_allyArrow = std::make_unique<CSprite>(ACTIVE_ARROW_TEX_W, ACTIVE_ARROW_TEX_H, "Assets/texture/ui/ui_arrow_down_ally.png");
 
-    // 4. カメラ回転UIをロードし、初期位置を設定
+    // 4. カメラ回転UI
     m_cameraRotateScale = CAM_HINT_SCALE;
     m_cameraRotateHint = std::make_unique<CSprite>(CAM_HINT_TEX_W, CAM_HINT_TEX_H, "Assets/texture/ui/ui_text_camera_rotate.png");
-
     m_cameraRotatePos.x = CAM_HINT_POS_X;
     m_cameraRotatePos.y = (float)Application::GetHeight() - (CAM_HINT_TEX_H * m_cameraRotateScale) + CAM_HINT_Y_ADJUST;
 }
 
 void GameUIManager::Update(float deltaSeconds) {
-
-    // メニュー選択アニメーションの進行
-    if (m_animTimer > 0.0f) {
-        m_animTimer -= deltaSeconds;
-        if (m_animTimer <= 0.0f) m_animTimer = 0.0f;
-
-        for (int i = 0; i < m_mainMenuOptions.size(); ++i) {
-            if (i == m_selectedIndex) {
-                float t = 1.0f - (m_animTimer / MENU_ANIM_DURATION);
-                float scale = 1.0f + std::sinf(t * PI) * MENU_SELECT_POP_SCALE; // ポップアップ脈動効果
-                m_mainMenuOptions[i].currentScale = Vector3(scale, scale, 1.0f);
-                m_mainMenuOptions[i].isVisible = true;
-            }
-            else {
-                m_mainMenuOptions[i].isVisible = false;
-            }
-        }
-    }
-
     UpdateGuideUI(deltaSeconds);
 
     // プレイヤー頭上の矢印用単振動
-        m_arrowTimer += deltaSeconds;
-        m_arrowHoverY = std::sinf(m_arrowTimer * ARROW_HOVER_SPEED) * ARROW_HOVER_AMP;
+    m_arrowTimer += deltaSeconds;
+    m_arrowHoverY = std::sinf(m_arrowTimer * ARROW_HOVER_SPEED) * ARROW_HOVER_AMP;
 }
 
 void GameUIManager::Draw() {
@@ -180,23 +140,9 @@ void GameUIManager::Draw() {
 
                     Vector3 allyArrowPos(std::round(allyArrowScreenPos.x), std::round(allyArrowScreenPos.y + m_arrowHoverY), 0);
                     if (m_allyArrow) {
-                        m_allyArrow->Draw(Vector3(0.85f, 0.85f, 1.0f), Vector3(0, 0, 0), allyArrowPos);  // 少し小さめでプレイヤー矢印と区別
+                        m_allyArrow->Draw(Vector3(0.85f, 0.85f, 1.0f), Vector3(0, 0, 0), allyArrowPos);
                     }
                 }
-            }
-        }
-
-        // 2. メニューUI描画
-        if (m_currentMenu == MenuType::Main) {
-            Vector3 headPos = player->GetSRT().pos;
-            headPos.y += MENU_ANCHOR_Y_OFFSET;
-            Vector2 screenPos = WorldToScreen(headPos, camera->GetViewMatrix(), camera->GetProjMatrix(), screenW, screenH);
-
-            if (!(screenPos.x < -SCREEN_CULL_MARGIN || screenPos.x > screenW + SCREEN_CULL_MARGIN ||
-                  screenPos.y < -SCREEN_CULL_MARGIN || screenPos.y > screenH + SCREEN_CULL_MARGIN)) {
-                float startX = screenPos.x - MENU_OFFSET_X;
-                float startY = screenPos.y - MENU_OFFSET_Y;
-                DrawMenuGroup(m_mainMenuOptions, startX, startY);
             }
         }
     }
@@ -210,6 +156,7 @@ void GameUIManager::Draw() {
     }
 
     DrawGuideUI();
+    DrawControlHints();   // 状態駆動の常駐キーヒント
     Renderer::SetUISamplerMode(false);
 }
 
@@ -218,46 +165,14 @@ void GameUIManager::Clear() {
     HideGuideUI();
 }
 
-void GameUIManager::OpenMainMenu() {
-    if (m_currentMenu == MenuType::Main) return;
-    m_currentMenu = MenuType::Main;
-
-    for (int i = 0; i < m_mainMenuOptions.size(); ++i) {
-        m_mainMenuOptions[i].currentScale = Vector3(1.0f, 1.0f, 1.0f);
-        m_mainMenuOptions[i].targetScale = Vector3(1.0f, 1.0f, 1.0f);
-		// 「終了」は常に表示（「移動」「攻撃」の表示可否は SetMoveOptionEnabled 等で別途制御）
-        if (i == 2) {
-            m_mainMenuOptions[i].isVisible = true;
-        }
-    }
-}
-
+// 旧・頭上メインメニューは廃止。呼び出し側互換のため空実装のみ残す。
 void GameUIManager::CloseMenu() {
-    m_currentMenu = MenuType::None;
-}
-
-void GameUIManager::SetMoveOptionEnabled(bool enabled) {
-    if (m_mainMenuOptions.size() > 0) m_mainMenuOptions[0].isVisible = enabled;
-}
-
-void GameUIManager::SetAttackOptionEnabled(bool enabled) {
-    if (m_mainMenuOptions.size() > 1) m_mainMenuOptions[1].isVisible = enabled;
-}
-
-void GameUIManager::TriggerSelectAnim(int index) {
-    if (m_currentMenu == MenuType::Main && index >= 0 && index < m_mainMenuOptions.size()) {
-        m_selectedIndex = index;
-        m_mainMenuOptions[index].targetScale = Vector3(1.5f, 1.5f, 1.0f);
-        m_animTimer = MENU_ANIM_DURATION;
-    }
 }
 
 void GameUIManager::ShowGuideUI(const Vector3& targetPos, GuideOptions options) {
     m_isGuideActive = true;
     m_guideTargetPos = targetPos;
     m_showArrows = options.showArrows;
-    m_showEnter = options.showEnter;
-    m_showEsc = options.showEsc;
     m_guideTimer = 0.0f;
 }
 
@@ -265,36 +180,17 @@ void GameUIManager::HideGuideUI() {
     m_isGuideActive = false;
 }
 
-void GameUIManager::LoadSprite(std::vector<MenuOption>& list, const std::string& path, float w, float h) {
-    MenuOption opt;
-    opt.menuSprite = std::make_unique<CSprite>(w, h, path);
-    list.push_back(std::move(opt));
-}
-
-void GameUIManager::DrawMenuGroup(std::vector<MenuOption>& list, float startX, float startY) {
-    float offsetY = 0.0f;
-    for (auto& opt : list) {
-        if (!opt.isVisible) continue;
-		// 各メニューオプションの描画位置を計算
-        Vector3 pos(startX, startY + offsetY, 0.0f);
-        opt.menuSprite->Draw(opt.currentScale, Vector3(0, 0, 0), pos);
-
-		offsetY += MENU_ITEM_SPACING_Y; //メニューオプション間の垂直オフセット
-    }
-}
-
 void GameUIManager::UpdateGuideUI(float deltaSeconds) {
     if (!m_isGuideActive) return;
 
     m_guideTimer += deltaSeconds;
 
-    // 自動フェードアウト時間を超えたら非表示にする
     if (m_guideTimer > GUIDE_TIME_END) {
         m_isGuideActive = false;
         return;
     }
 
-    // 各矢印のシェイク（揺れ）位置を計算する
+    // 各矢印のシェイク（揺れ）位置を計算
     for (auto& arrow : m_arrows) {
         arrow.shakeTimer += deltaSeconds;
         float offsetVal = std::sinf(arrow.shakeTimer * GUIDE_SHAKE_SPEED) * GUIDE_SHAKE_AMP;
@@ -309,22 +205,19 @@ void GameUIManager::UpdateGuideUI(float deltaSeconds) {
 
 void GameUIManager::DrawGuideUI() {
     if (!m_isGuideActive || !m_context || !m_context->GetCamera()) return;
+    if (!m_showArrows) return;
 
     float sw = static_cast<float>(Application::GetWidth());
     float sh = static_cast<float>(Application::GetHeight());
     Camera* cam = m_context->GetCamera();
 
-    Vector2 screenPos = WorldToScreen(m_guideTargetPos, cam->GetViewMatrix(), cam->GetProjMatrix(), sw, sh);
-
-    // 経過時間に基づくアルファ(透明度)とスケールの計算
+    // 経過時間に基づくスケール（ポップイン→保持→フェード）
     float scale = 1.0f;
     if (m_guideTimer < GUIDE_TIME_POP_IN) {
-        // 弾むようなポップイン（Overshoot）イージング
         scale = m_guideTimer / GUIDE_TIME_POP_IN;
         scale = 1.0f + 2.0f * std::pow(scale - 1.0f, 3.0f) + std::pow(scale - 1.0f, 2.0f);
     }
     else if (m_guideTimer > GUIDE_TIME_FADE_START) {
-        // フェードアウト
         float elapsed = m_guideTimer - GUIDE_TIME_FADE_START;
         float duration = GUIDE_TIME_END - GUIDE_TIME_FADE_START;
         float t = elapsed / duration;
@@ -335,33 +228,79 @@ void GameUIManager::DrawGuideUI() {
     mtrl.Diffuse = Color(1.0f, 1.0f, 1.0f, std::min(scale, 1.0f));
     mtrl.TextureEnable = TRUE;
 
-    if (m_showArrows) {
-        Vector3 targetPos = m_guideTargetPos;
-        targetPos.y += GUIDE_TARGET_Y_OFFSET;
+    Vector3 targetPos = m_guideTargetPos;
+    targetPos.y += GUIDE_TARGET_Y_OFFSET;
+    Vector2 screenPos = WorldToScreen(targetPos, cam->GetViewMatrix(), cam->GetProjMatrix(), sw, sh);
 
-        Vector2 screenPos = WorldToScreen(targetPos, cam->GetViewMatrix(), cam->GetProjMatrix(), sw, sh);
+    for (const auto& arrow : m_arrows) {
+        if (!arrow.sprite) continue;
+        // baseOffset は方向定義。実距離は ImGui の WasdArrowDist で再スケール
+        float len = std::sqrt(arrow.baseOffset.x * arrow.baseOffset.x + arrow.baseOffset.y * arrow.baseOffset.y);
+        Vector3 unit = (len > 0.0001f)
+            ? Vector3(arrow.baseOffset.x / len, arrow.baseOffset.y / len, 0.0f)
+            : Vector3(0, 0, 0);
 
-        for (const auto& arrow : m_arrows) {
-            if (!arrow.sprite) continue;
-            Vector3 drawPos;
-            drawPos.x = screenPos.x + arrow.baseOffset.x + arrow.currentShake.x;
-            drawPos.y = screenPos.y + arrow.baseOffset.y + arrow.currentShake.y;
-            drawPos.z = 0.0f;
+        Vector3 drawPos;
+        drawPos.x = screenPos.x + unit.x * ControlHintUI::WasdArrowDist + arrow.currentShake.x;
+        drawPos.y = screenPos.y + unit.y * ControlHintUI::WasdArrowDist + arrow.currentShake.y;
+        drawPos.z = 0.0f;
 
-            arrow.sprite->ModifyMtrl(mtrl);
-            arrow.sprite->Draw(Vector3(scale, scale, 1.0f), Vector3(0, 0, 0), drawPos);
-        }
+        arrow.sprite->ModifyMtrl(mtrl);
+        float as = scale * ControlHintUI::WasdArrowScale;
+        arrow.sprite->Draw(Vector3(as, as, 1.0f), Vector3(0, 0, 0), drawPos);
+    }
+}
+
+// =========================================================
+// 状態駆動の常駐キーヒント（右下・2段積み）
+//   FREE_MOVE → 攻撃(上) / 終了(下)
+//   AIM       → 確認(上) / 取消(下)
+// =========================================================
+void GameUIManager::DrawControlHints() {
+    if (!m_context) return;
+    Player* player = m_context->GetPlayer();
+    if (!player) return;
+    // プレイヤーターン以外（敵ターン・演出中）は出さない
+    if (!m_context->GetTurnManager() ||
+        m_context->GetTurnManager()->GetTurnState() != TurnState::PlayerPhase) return;
+
+    CSprite* top = nullptr;
+    CSprite* bottom = nullptr;
+    switch (player->GetState()) {
+    case PlayerState::FREE_MOVE:
+        top = m_attackHintSprite.get();
+        bottom = m_endHintSprite.get();
+        break;
+    case PlayerState::AIM:
+        top = m_enterHintSprite.get();
+        bottom = m_escHintSprite.get();   // cancel
+        break;
+    default:
+        return;
     }
 
-    if (m_showEsc && m_escHintSprite) {
-        Vector3 pos(sw + ESC_UI_OFFSET_X, sh + ESC_UI_OFFSET_Y, 0.0f);
-        m_escHintSprite->ModifyMtrl(mtrl);
-        m_escHintSprite->Draw(Vector3(scale, scale, 1.0f), Vector3(0, 0, 0), pos);
-    }
+    const float sw = (float)Application::GetWidth();
+    const float sh = (float)Application::GetHeight();
+    const float s = ControlHintUI::HintScale;
+    const float dispW = HINT_BASE_W * s;
+    const float dispH = HINT_BASE_H * s;
 
-    if (m_showEnter && m_enterHintSprite) {
-        Vector3 pos(sw + ENTER_UI_OFFSET_X, sh + ENTER_UI_OFFSET_Y, 0.0f);
-        m_enterHintSprite->ModifyMtrl(mtrl);
-        m_enterHintSprite->Draw(Vector3(scale, scale, 1.0f), Vector3(0, 0, 0), pos);
+    // pos はスプライト中心。右下アンカーから半分ぶん内側へ寄せる
+    const float cx = sw - ControlHintUI::HintMarginX - dispW * 0.5f;
+    const float bottomY = sh - ControlHintUI::HintMarginY - dispH * 0.5f;
+    const float topY = bottomY - (dispH + ControlHintUI::HintRowGap);
+
+    // GuideUI 側でフェード用 alpha を書き換えている可能性があるため、毎回白・不透明へ戻す
+    MATERIAL mtrl;
+    mtrl.Diffuse = Color(1.0f, 1.0f, 1.0f, 1.0f);
+    mtrl.TextureEnable = TRUE;
+
+    if (top) {
+        top->ModifyMtrl(mtrl);
+        top->Draw(Vector3(s, s, 1.0f), Vector3(0, 0, 0), Vector3(cx, topY, 0.0f));
+    }
+    if (bottom) {
+        bottom->ModifyMtrl(mtrl);
+        bottom->Draw(Vector3(s, s, 1.0f), Vector3(0, 0, 0), Vector3(cx, bottomY, 0.0f));
     }
 }

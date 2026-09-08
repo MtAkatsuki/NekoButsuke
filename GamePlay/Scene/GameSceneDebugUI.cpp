@@ -23,6 +23,7 @@
 #include "../../System/FxTunables.h"
 #include "../../System/ForecastTunables.h"
 #include "../../System/MoveTunables.h"
+#include "../../System/ControlHintTunables.h"
 #include <stdio.h>
 
 // =========================================================
@@ -345,6 +346,18 @@ void GameSceneDebugUI::DrawRenderingPanel() {
             ImGui::SliderFloat("Rotate UI Y", &ui->GetCameraRotatePos().y, 0.0f, 1080.0f, "%.1f");
             ImGui::SliderFloat("Rotate UI Scale", &ui->GetCameraRotateScale(), 0.1f, 3.0f, "%.2f");
         }
+    }
+
+    if (ImGui::CollapsingHeader("Control Hints UI")) {
+        ImGui::Text("Right-bottom key hints (attack/end/enter/cancel)");
+        ImGui::SliderFloat("Hint Scale", &ControlHintUI::HintScale, 0.2f, 2.0f, "%.2f");
+        ImGui::SliderFloat("Hint Margin X", &ControlHintUI::HintMarginX, 0.0f, 500.0f, "%.1f");
+        ImGui::SliderFloat("Hint Margin Y", &ControlHintUI::HintMarginY, 0.0f, 500.0f, "%.1f");
+        ImGui::SliderFloat("Hint Row Gap", &ControlHintUI::HintRowGap, -20.0f, 100.0f, "%.1f");
+        ImGui::Spacing();
+        ImGui::Text("WASD move guide (head, plays once)");
+        ImGui::SliderFloat("WASD Arrow Dist", &ControlHintUI::WasdArrowDist, 20.0f, 220.0f, "%.1f");
+        ImGui::SliderFloat("WASD Arrow Scale", &ControlHintUI::WasdArrowScale, 0.2f, 3.0f, "%.2f");
     }
 
     ImGui::End();

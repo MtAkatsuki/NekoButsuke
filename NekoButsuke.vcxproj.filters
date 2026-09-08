@@ -636,6 +636,9 @@
     <ClInclude Include="System\MoveTunables.h">
       <Filter>System</Filter>
     </ClInclude>
+    <ClInclude Include="System\ControlHintTunables.h">
+      <Filter>System</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <FxCompile Include="Shader\ToonVS.hlsl">
